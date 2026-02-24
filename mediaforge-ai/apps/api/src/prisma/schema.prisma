@@ -1,0 +1,410 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  ORG_ADMIN
+  MANAGER
+  USER
+}
+
+enum SubscriptionPlan {
+  FREE
+  STARTER
+  PRO
+  AGENCY
+  ENTERPRISE
+}
+
+enum ContentType {
+  ARTICLE
+  SOCIAL_POST
+  VIDEO_SCRIPT
+  EMAIL
+  AD_COPY
+  IMAGE_PROMPT
+}
+
+enum ContentStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  SCHEDULED
+  PUBLISHED
+  FAILED
+  ARCHIVED
+}
+
+enum SocialPlatform {
+  TWITTER
+  LINKEDIN
+  FACEBOOK
+  INSTAGRAM
+  YOUTUBE
+  TIKTOK
+  PINTEREST
+}
+
+enum AccountStatus {
+  ACTIVE
+  DISCONNECTED
+  EXPIRED
+  SUSPENDED
+  RATE_LIMITED
+}
+
+enum AgentType {
+  AFFILIATE_MARKETER
+  NEWS_CURATOR
+  COMMUNITY_MANAGER
+  TRAFFIC_GENERATOR
+  SEO_OPTIMIZER
+  CONTENT_SCHEDULER
+}
+
+enum AgentStatus {
+  ACTIVE
+  PAUSED
+  ERROR
+  INITIALIZING
+  STOPPED
+}
+
+enum CampaignStatus {
+  DRAFT
+  ACTIVE
+  PAUSED
+  COMPLETED
+  CANCELLED
+}
+
+enum CampaignGoalType {
+  BRAND_AWARENESS
+  LEAD_GENERATION
+  SALES
+  COMMUNITY_GROWTH
+  TRAFFIC
+  ENGAGEMENT
+}
+
+model Organization {
+  id           String           @id @default(uuid())
+  name         String
+  slug         String           @unique
+  plan         SubscriptionPlan @default(FREE)
+  logoUrl      String?
+  settings     Json             @default("{}")
+  stripeCustomerId String?      @unique
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  users           User[]
+  socialAccounts  SocialAccount[]
+  contents        Content[]
+  agents          Agent[]
+  campaigns       Campaign[]
+  promptTemplates PromptTemplate[]
+  subscriptions   Subscription[]
+  auditLogs       AuditLog[]
+  apiUsage        ApiUsage[]
+
+  @@map("organizations")
+}
+
+model User {
+  id             String       @id @default(uuid())
+  organizationId String
+  email          String       @unique
+  passwordHash   String
+  name           String
+  role           UserRole     @default(USER)
+  avatarUrl      String?
+  isActive       Boolean      @default(true)
+  lastLoginAt    DateTime?
+  refreshToken   String?
+  mfaEnabled     Boolean      @default(false)
+  mfaSecret      String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  contents     Content[]    @relation("ContentCreatedBy")
+  campaigns    Campaign[]   @relation("CampaignCreatedBy")
+  auditLogs    AuditLog[]
+
+  @@map("users")
+}
+
+model SocialAccount {
+  id             String        @id @default(uuid())
+  organizationId String
+  platform       SocialPlatform
+  accountId      String
+  username       String
+  displayName    String
+  profileUrl     String
+  avatarUrl      String?
+  status         AccountStatus @default(ACTIVE)
+  accessToken    String
+  refreshToken   String?
+  tokenExpiresAt DateTime?
+  scopes         String[]      @default([])
+  followersCount Int           @default(0)
+  followingCount Int           @default(0)
+  postsCount     Int           @default(0)
+  metadata       Json          @default("{}")
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  scheduledPosts  ScheduledPost[]
+  inboxMessages   InboxMessage[]
+
+  @@unique([organizationId, platform, accountId])
+  @@map("social_accounts")
+}
+
+model Content {
+  id             String        @id @default(uuid())
+  organizationId String
+  createdBy      String
+  title          String
+  body           String        @db.Text
+  type           ContentType
+  status         ContentStatus @default(DRAFT)
+  platform       String?
+  metadata       Json          @default("{}")
+  seoData        Json?
+  scheduledAt    DateTime?
+  publishedAt    DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  creator        User            @relation("ContentCreatedBy", fields: [createdBy], references: [id])
+  scheduledPosts ScheduledPost[]
+
+  @@map("contents")
+}
+
+model ScheduledPost {
+  id              String         @id @default(uuid())
+  organizationId  String
+  contentId       String
+  socialAccountId String
+  platform        SocialPlatform
+  content         String         @db.Text
+  mediaUrls       String[]       @default([])
+  scheduledAt     DateTime
+  publishedAt     DateTime?
+  status          String         @default("PENDING")
+  errorMessage    String?
+  platformPostId  String?
+  engagementMetrics Json?
+  createdAt       DateTime       @default(now())
+
+  socialAccount SocialAccount @relation(fields: [socialAccountId], references: [id], onDelete: Cascade)
+  contentPiece  Content       @relation(fields: [contentId], references: [id], onDelete: Cascade)
+
+  @@map("scheduled_posts")
+}
+
+model InboxMessage {
+  id              String         @id @default(uuid())
+  organizationId  String
+  socialAccountId String
+  externalId      String
+  platform        SocialPlatform
+  type            String
+  authorName      String
+  authorUsername  String
+  authorAvatarUrl String?
+  content         String         @db.Text
+  sentiment       String?
+  sentimentScore  Float?
+  isRead          Boolean        @default(false)
+  isReplied       Boolean        @default(false)
+  autoReplyEnabled Boolean       @default(false)
+  parentPostId    String?
+  receivedAt      DateTime
+
+  socialAccount SocialAccount @relation(fields: [socialAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([socialAccountId, externalId])
+  @@map("inbox_messages")
+}
+
+model AutoReplyRule {
+  id             String          @id @default(uuid())
+  organizationId String
+  platform       SocialPlatform?
+  name           String
+  triggers       String[]
+  responseTemplate String
+  isActive       Boolean         @default(true)
+  matchType      String          @default("KEYWORD")
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  @@map("auto_reply_rules")
+}
+
+model PromptTemplate {
+  id             String      @id @default(uuid())
+  organizationId String?
+  name           String
+  description    String
+  category       ContentType
+  template       String      @db.Text
+  variables      Json        @default("[]")
+  aiModel        String
+  maxTokens      Int         @default(2000)
+  temperature    Float       @default(0.7)
+  isPublic       Boolean     @default(false)
+  usageCount     Int         @default(0)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("prompt_templates")
+}
+
+model Agent {
+  id             String      @id @default(uuid())
+  organizationId String
+  type           AgentType
+  name           String
+  description    String      @default("")
+  status         AgentStatus @default(INITIALIZING)
+  configuration  Json        @default("{}")
+  schedule       Json        @default("{}")
+  goals          Json        @default("[]")
+  metrics        Json        @default("{}")
+  lastRunAt      DateTime?
+  nextRunAt      DateTime?
+  errorMessage   String?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  executionLogs AgentExecutionLog[]
+
+  @@map("agents")
+}
+
+model AgentExecutionLog {
+  id              String   @id @default(uuid())
+  agentId         String
+  organizationId  String
+  action          String
+  status          String
+  details         Json     @default("{}")
+  errorMessage    String?
+  confidenceScore Float    @default(1.0)
+  wasAutonomous   Boolean  @default(true)
+  executedAt      DateTime @default(now())
+
+  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@map("agent_execution_logs")
+}
+
+model Campaign {
+  id             String           @id @default(uuid())
+  organizationId String
+  createdBy      String
+  name           String
+  description    String           @default("")
+  status         CampaignStatus   @default(DRAFT)
+  goalType       CampaignGoalType
+  targetPlatforms SocialPlatform[]
+  contentTypes   ContentType[]
+  budget         Float?
+  startDate      DateTime
+  endDate        DateTime?
+  schedule       Json             @default("{}")
+  metrics        Json             @default("{}")
+  aiStrategy     String?
+  isAutomated    Boolean          @default(false)
+  agentIds       String[]         @default([])
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  creator      User         @relation("CampaignCreatedBy", fields: [createdBy], references: [id])
+
+  @@map("campaigns")
+}
+
+model SeoKeyword {
+  id             String   @id @default(uuid())
+  organizationId String
+  keyword        String
+  currentRank    Int?
+  previousRank   Int?
+  targetUrl      String?
+  searchVolume   Int?
+  difficulty     Float?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([organizationId, keyword])
+  @@map("seo_keywords")
+}
+
+model Subscription {
+  id             String   @id @default(uuid())
+  organizationId String
+  stripeSubId    String   @unique
+  plan           SubscriptionPlan
+  status         String
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  cancelAtPeriodEnd  Boolean @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("subscriptions")
+}
+
+model ApiUsage {
+  id             String   @id @default(uuid())
+  organizationId String
+  month          String
+  tokensUsed     Int      @default(0)
+  requestCount   Int      @default(0)
+  cost           Float    @default(0)
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, month])
+  @@map("api_usage")
+}
+
+model AuditLog {
+  id             String   @id @default(uuid())
+  organizationId String
+  userId         String?
+  action         String
+  resource       String
+  resourceId     String?
+  details        Json     @default("{}")
+  ipAddress      String?
+  userAgent      String?
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@map("audit_logs")
+}
